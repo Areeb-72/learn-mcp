@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { NoteSummarySchema } from "../notes/schemas.ts";
+import { NoteSummarySchema, storeFailed } from "../notes/schemas.ts";
 import { listNotes } from "../notes/store.ts";
 
 const ListNotesInput = z.object({
@@ -44,7 +44,16 @@ export function registerListNotes(server: McpServer): void {
 			},
 		},
 		async ({ limit, cursor }) => {
-			const result = await listNotes(limit, cursor);
+			let result: Awaited<ReturnType<typeof listNotes>>;
+			try {
+				result = await listNotes(limit, cursor);
+			} catch (error) {
+				// A cursor is opaque and can expire, so with a cursor the likely fix is to start over.
+				const advice = cursor
+					? "The cursor may be invalid or expired. Call list_notes without a cursor to start from the first page."
+					: "Nothing was changed. Try again in a moment.";
+				return storeFailed("list_notes", error, advice);
+			}
 			const lines = result.notes.map((note) => `- ${note.title} (id ${note.id}, ${note.createdAt})`);
 			const more = result.nextCursor ? "\nMore notes exist: call list_notes again with the nextCursor." : "";
 			const text =

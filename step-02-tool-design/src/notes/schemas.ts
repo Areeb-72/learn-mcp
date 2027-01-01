@@ -28,3 +28,19 @@ export function notFound(id: string) {
 		],
 	};
 }
+
+// When Workers KV itself fails. The real error goes to the Worker's logs, not
+// to the model: it holds internal detail the model can't act on. The model
+// gets what happened and what to do next instead.
+export function storeFailed(tool: string, error: unknown, advice: string) {
+	console.error(`${tool}: notes store failed`, error);
+	return {
+		isError: true,
+		content: [
+			{
+				type: "text" as const,
+				text: `The notes store could not be reached. ${advice}`,
+			},
+		],
+	};
+}

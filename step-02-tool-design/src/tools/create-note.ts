@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { NoteSummarySchema } from "../notes/schemas.ts";
+import { NoteSummarySchema, storeFailed } from "../notes/schemas.ts";
 import { createNote } from "../notes/store.ts";
 
 const CreateNoteInput = z.object({
@@ -36,7 +36,17 @@ export function registerCreateNote(server: McpServer): void {
 			},
 		},
 		async ({ title, body }) => {
-			const note = await createNote(title, body);
+			let note: Awaited<ReturnType<typeof createNote>>;
+			try {
+				note = await createNote(title, body);
+			} catch (error) {
+				// create_note is not idempotent, so a blind retry could make two notes.
+				return storeFailed(
+					"create_note",
+					error,
+					"The note may not have been saved. Call list_notes to check before trying again, so it isn't saved twice.",
+				);
+			}
 			const summary = { id: note.id, title: note.title, createdAt: note.createdAt };
 			return {
 				content: [{ type: "text", text: `Created note "${note.title}" with id ${note.id}.` }],

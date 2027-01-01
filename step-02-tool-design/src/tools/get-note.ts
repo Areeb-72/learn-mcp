@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { NoteId, NoteSchema, notFound } from "../notes/schemas.ts";
+import { NoteId, NoteSchema, notFound, storeFailed } from "../notes/schemas.ts";
 import { getNote } from "../notes/store.ts";
 
 const GetNoteInput = z.object({ id: NoteId });
@@ -22,7 +22,12 @@ export function registerGetNote(server: McpServer): void {
 			},
 		},
 		async ({ id }) => {
-			const note = await getNote(id);
+			let note: Awaited<ReturnType<typeof getNote>>;
+			try {
+				note = await getNote(id);
+			} catch (error) {
+				return storeFailed("get_note", error, "Nothing was changed. Try again in a moment.");
+			}
 			if (!note) return notFound(id);
 			return {
 				content: [{ type: "text", text: `${note.title}\n\n${note.body}` }],

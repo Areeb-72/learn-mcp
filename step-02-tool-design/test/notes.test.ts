@@ -1,5 +1,5 @@
-import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "../src/server.ts";
 
 // Tests call the Worker through /mcp, exactly as a client would, against
@@ -199,5 +199,59 @@ describe("concurrent calls", () => {
 		);
 		notes.forEach((note, i) => expect(note.body).toBe(bodies[i]));
 		// The first request loads the Worker cold, so allow more than the 5-second default.
+	}, 15_000);
+});
+
+describe("when Workers KV fails", () => {
+	// Make one KV method fail on purpose, as a real outage or rate limit would.
+	// The tool must return a recoverable error, never the raw KV message.
+	const KV_ERROR = "KV internal error 10001: do not show this to the model";
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function expectStoreError(message: JsonRpcResponse, advice: string): void {
+		expect(message.error).toBeUndefined();
+		expect(message.result?.isError).toBe(true);
+		const text = message.result?.content[0]?.text ?? "";
+		expect(text).toContain("The notes store could not be reached.");
+		expect(text).toContain(advice);
+		expect(text).not.toContain(KV_ERROR);
+	}
+
+	it("get_note says nothing changed and to try again", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(env.NOTES, "get").mockRejectedValue(new Error(KV_ERROR));
+		expectStoreError(await callTool("get_note", { id: crypto.randomUUID() }), "Try again in a moment.");
+	}, 15_000);
+
+	it("create_note says to check list_notes before retrying, so it isn't saved twice", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(env.NOTES, "put").mockRejectedValue(new Error(KV_ERROR));
+		expectStoreError(await callTool("create_note", { title: "T", body: "B" }), "Call list_notes to check");
+	}, 15_000);
+
+	it("delete_note says a retry with the same id is safe", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(env.NOTES, "get").mockRejectedValue(new Error(KV_ERROR));
+		expectStoreError(await callTool("delete_note", { id: crypto.randomUUID() }), "safe to call delete_note again");
+	}, 15_000);
+
+	it("list_notes with a cursor says to start again without one", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(env.NOTES, "list").mockRejectedValue(new Error(KV_ERROR));
+		expectStoreError(
+			await callTool("list_notes", { cursor: "expired-cursor" }),
+			"Call list_notes without a cursor",
+		);
+		expectStoreError(await callTool("list_notes", {}), "Try again in a moment.");
+	}, 15_000);
+
+	it("logs the real KV error for the developer", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(env.NOTES, "get").mockRejectedValue(new Error(KV_ERROR));
+		await callTool("get_note", { id: crypto.randomUUID() });
+		expect(log).toHaveBeenCalledWith("get_note: notes store failed", expect.objectContaining({ message: KV_ERROR }));
 	}, 15_000);
 });

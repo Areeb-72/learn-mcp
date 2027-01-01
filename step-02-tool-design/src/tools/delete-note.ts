@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { NoteId, notFound } from "../notes/schemas.ts";
+import { NoteId, notFound, storeFailed } from "../notes/schemas.ts";
 import { deleteNote } from "../notes/store.ts";
 
 const DeleteNoteInput = z.object({ id: NoteId });
@@ -30,7 +30,17 @@ export function registerDeleteNote(server: McpServer): void {
 			},
 		},
 		async ({ id }) => {
-			const deleted = await deleteNote(id);
+			let deleted: boolean;
+			try {
+				deleted = await deleteNote(id);
+			} catch (error) {
+				// delete_note is idempotent, so a retry is safe.
+				return storeFailed(
+					"delete_note",
+					error,
+					"The note may not have been deleted. It is safe to call delete_note again with the same id.",
+				);
+			}
 			if (!deleted) return notFound(id);
 			return {
 				content: [{ type: "text", text: `Deleted note ${id}.` }],
